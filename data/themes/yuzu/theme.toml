@@ -1,0 +1,44 @@
+# 柚光：暖色底、宽松候选间距与柔和的选中底。
+base = "default"
+
+[meta]
+name = "清风·柚光"
+version = "1.0"
+author = "清风输入法"
+order = 5
+
+[colors]
+candidate_panel = { light = "#FFF4E9FC", dark = "#322B28FC" }
+candidate_outline = { light = "#8B563A38", dark = "#FFC9A43F" }
+candidate_index = { light = "#775543", dark = "#D6B9AA" }
+candidate_focus = { light = "#F7CFB6", dark = "#794A36" }
+candidate_focus_label = { light = "#673822", dark = "#FFE4D6" }
+candidate_pager_icon = { light = "#7A503B", dark = "#EAC6B4" }
+candidate_pager_divider = { light = "#8C5B3F33", dark = "#FFC9A438" }
+pager_disabled = { light = "#AA9080", dark = "#A68B7C" }
+yuzu_paper = { light = "#FFFBF6", dark = "#3B312C" }
+yuzu_text = { light = "#34261E", dark = "#F9EEE5" }
+
+[window]
+padding = [5, 6]
+radius = 15
+background = { color = "${candidate_panel}", gradient = { angle = 90, stops = [
+    { color = "${yuzu_paper}", pos = 0.0 },
+    { color = "${candidate_panel}", pos = 1.0 },
+] } }
+
+[candidate_list]
+gap = 21
+
+[item]
+padding = [5, 9]
+radius = 9
+
+[text]
+color = "${yuzu_text}"
+
+[text.selected]
+color = { light = "#422318", dark = "#FFF6F1" }
+
+[preedit_bar]
+color = "${candidate_index}"

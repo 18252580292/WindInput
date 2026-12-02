@@ -421,6 +421,10 @@ const FACTORY: &[&str] = &[
     "jade",
     "violet",
     "msime",
+    "ember",
+    "inknight",
+    "seasalt",
+    "yuzu",
 ];
 
 /// 契约表：名字 → `_base` 的（亮, 暗）值。表即断言。

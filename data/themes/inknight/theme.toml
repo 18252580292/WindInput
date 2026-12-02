@@ -1,0 +1,42 @@
+# 墨夜：墨色背景，高对比选中项，页码与翻页箭头集中在右端。
+base = "default"
+
+[meta]
+name = "清风·墨夜"
+version = "1.0"
+author = "清风输入法"
+order = 7
+
+[behavior]
+show_page_number = true
+
+[colors]
+candidate_panel = { light = "#F1F1F3", dark = "#222225" }
+candidate_outline = { light = "#1616193C", dark = "#FFFFFF36" }
+candidate_index = { light = "#515158", dark = "#B7B7BE" }
+candidate_focus = { light = "#29292E", dark = "#E4E4E9" }
+candidate_focus_label = { light = "#E7E7EE", dark = "#41414D" }
+candidate_pager_icon = { light = "#3E3E48", dark = "#D5D5DD" }
+candidate_pager_divider = { light = "#00000033", dark = "#FFFFFF37" }
+pager_disabled = { light = "#8D8D97", dark = "#80808A" }
+
+[window]
+padding = [4, 5]
+radius = 8
+
+[candidate_list]
+gap = 16
+
+[item]
+padding = [4, 7]
+radius = 4
+
+[text]
+color = { light = "#222226", dark = "#F2F2F4" }
+
+[text.selected]
+color = { light = "#FFFFFF", dark = "#212126" }
+
+[footer_bar]
+margin = { left = 8 }
+padding = [0, 4]

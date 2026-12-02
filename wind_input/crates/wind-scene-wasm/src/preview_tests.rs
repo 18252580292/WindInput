@@ -129,9 +129,9 @@ fn opts_parse_from_partial_json_and_change_layout() {
     for want in ["乙", "注", "b", "jy"] {
         font_of(&c, want);
     }
-    // 候选正文按生效字号 × 缩放画。
+    // 默认主题候选正文字号偏移 -2，再应用缩放。
     assert!(
-        font_of(&c, "甲").contains(" 30px "),
+        font_of(&c, "甲").contains(" 26px "),
         "{}",
         font_of(&c, "甲")
     );

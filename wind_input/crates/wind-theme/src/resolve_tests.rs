@@ -578,22 +578,51 @@ border = { color = \"#BB0000\", radius = 0, width = \"2px\" }
 #[test]
 fn test_default_theme_resolve() {
     let r = load("default", false);
-    // window bg = bg light = 白
-    assert_eq!(r.window_bg(), Some([255, 255, 255, 255]));
+    assert_eq!(r.window_bg(), Some([0xF6, 0xF6, 0xF8, 0xFC]));
+    assert_eq!(r.views.window.border_radius, Some(Dim::Dp(12.0)));
+    assert_eq!(r.views.window.border_color, Some([0x16, 0x19, 0x21, 0x28]));
+    let next = r
+        .views
+        .footer_bar
+        .next_image
+        .as_ref()
+        .expect("next page icon");
+    assert_eq!(next.reference, "chevron_next.svg");
+    assert_eq!(next.tint, Some([0x55, 0x5C, 0x68, 255]));
     // v4 设计基线：序号为淡色纯数字。shape="none" → 不画圆圈（bg_color 兜底 accent 但不渲染）。
     assert_eq!(r.views.index.bg_shape, "none");
     assert_eq!(r.views.index.bg_color, Some([0x3b, 0x82, 0xf6, 255])); // accent 兜底(因 shape=none 不绘制)
-    assert_eq!(r.views.index.text_color, Some([0x9A, 0xA0, 0xAE, 255])); // text_hint light
-    // 选中候选文字用 accent 高亮（[text.selected].color = accent_text light）。
+    assert_eq!(r.views.index.text_color, Some([0x5A, 0x5F, 0x69, 255]));
+    // 蓝底白字标出选中项，翻页区使用独立分隔线。
     let sel = r.views.text.selected.as_ref().expect("text.selected patch");
-    assert_eq!(sel.text_color, Some([0x25, 0x63, 0xeb, 255]));
+    assert_eq!(sel.text_color, Some([255; 4]));
+    let item = r.views.item.selected.as_ref().expect("selected item");
+    assert_eq!(item.bg_color, Some([0x28, 0x61, 0xB9, 255]));
+    assert_eq!(r.views.text.font_size, -2.0);
+    assert_eq!(r.views.text.font_family.as_deref(), Some("PingFang SC"));
+    assert!(r.views.footer_bar.bg_gradient.is_some());
+    assert_eq!(
+        r.views
+            .index
+            .selected
+            .as_ref()
+            .and_then(|index| index.text_color),
+        Some([0xED, 0xF4, 0xFF, 255])
+    );
+    assert_eq!(
+        r.views
+            .index
+            .selected
+            .as_ref()
+            .and_then(|index| index.border_color),
+        None
+    );
     // 行为：default 单页不显翻页区；清风设计默认不显页码数字（保持整洁）。
     assert!(!r.behavior.always_show_pager);
     assert!(!r.behavior.show_page_number);
     assert_eq!(r.behavior.font_size, 18);
-    // 暗色 bg = 深蓝灰（设计稿暗色面板基调 #121826）
     let d = load("default", true);
-    assert_eq!(d.window_bg(), Some([0x12, 0x18, 0x26, 255]));
+    assert_eq!(d.window_bg(), Some([0x32, 0x34, 0x37, 0xF8]));
 }
 
 #[test]
@@ -664,14 +693,15 @@ fn test_read_meta_and_multidir_base() {
         d.asset_dirs.iter().any(|p| p.ends_with("_base")),
         "default 资产链应含 _base 目录"
     );
-    // 清风设计把 _base 的 chevron 覆盖为空 ref（回退细小文字 ‹ › 翻页箭头）。
+    // 清风主题从 _base 的资产目录取翻页图标，颜色跟随自己的调色板。
     let prev = d
         .views
         .footer_bar
         .prev_image
         .as_ref()
         .expect("footer prev_image");
-    assert_eq!(prev.reference, "", "清风主题应覆盖 chevron 为空 → 文字箭头");
+    assert_eq!(prev.reference, "chevron_prev.svg");
+    assert_eq!(prev.disabled_tint, Some([0x97, 0x9C, 0xA6, 255]));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 # 清风·蓝（默认主题）：继承 _qingfeng 清风设计体系，主色现代蓝 #3b82f6。
-# 仅声明 meta；外观即 _qingfeng。
+# 候选窗采用横排输入条，蓝色突出当前候选，右侧翻页区独立。
 # 注意：顶层标量键 base 必须在任何 [table] 之前（否则被并入上一个表）。
 base = "_qingfeng"
 
@@ -8,3 +8,91 @@ name = "清风·蓝"
 version = "1.0"
 author = "清风输入法"
 order = 0
+
+[colors]
+candidate_panel = { light = "#F6F6F8FC", dark = "#323437F8" }
+candidate_outline = { light = "#16192128", dark = "#FFFFFF2B" }
+candidate_index = { light = "#5A5F69", dark = "#B9BDC6" }
+candidate_focus = { light = "#2861B9", dark = "#345985" }
+candidate_focus_label = { light = "#EDF4FF", dark = "#D2E4FC" }
+candidate_pager_icon = { light = "#555C68", dark = "#CDD1DB" }
+candidate_pager_divider = { light = "#20253830", dark = "#FFFFFF37" }
+pager_disabled = { light = "#979CA6", dark = "#868B94" }
+overlay_panel = { light = "#F7F7F8F8", dark = "#292A2EF8" }
+overlay_outline = { light = "#22242D26", dark = "#FFFFFF24" }
+overlay_shadow = { light = "#161C2929", dark = "#00000059" }
+overlay_text = { light = "#353742", dark = "#E8EAF0" }
+tooltip_bg = { light = "#2C303AFA", dark = "#30343EFA" }
+
+[window]
+padding = [4, 5]
+radius = 12
+background = "${candidate_panel}"
+border = { width = "1px", color = "${candidate_outline}" }
+shadow = { offset = [0, 3], blur = 7, color = "#14182029" }
+
+[candidate_list]
+gap = 18
+
+[item]
+padding = [4, 8]
+radius = 7
+
+[item.selected]
+background = "${candidate_focus}"
+
+[index]
+font_size = -7
+color = "${candidate_index}"
+padding = 0
+margin = { right = 6 }
+
+[index.selected]
+color = "${candidate_focus_label}"
+
+[text]
+font_family = "PingFang SC"
+font_size = -2
+margin = 0
+color = { light = "#24262B", dark = "#F2F2F5" }
+
+[text.selected]
+color = "#FFFFFF"
+
+[comment.selected]
+color = "${candidate_focus_label}"
+
+[footer_bar]
+font_size = -6
+color = "${candidate_index}"
+margin = { left = 6 }
+padding = [0, 6]
+prev_image = { ref = "chevron_prev.svg", mode = "center", tint = "${candidate_pager_icon}", disabled_tint = "${pager_disabled}" }
+next_image = { ref = "chevron_next.svg", mode = "center", tint = "${candidate_pager_icon}", disabled_tint = "${pager_disabled}" }
+background = { gradient = { angle = 0, stops = [
+    { color = "${candidate_pager_divider}", pos = 0.0 },
+    { color = "${candidate_pager_divider}", pos = 0.016 },
+    { color = "#00000000", pos = 0.017 },
+] } }
+
+[status]
+radius = 11
+font_size = -3
+background = "${overlay_panel}"
+color = "${overlay_text}"
+border = { width = "1px", color = "${overlay_outline}" }
+shadow = { offset = [0, 3], blur = 6, color = "${overlay_shadow}" }
+
+[tooltip]
+radius = 11
+font_size = -2
+border = { width = "1px", color = "#FFFFFF26" }
+shadow = { offset = [0, 4], blur = 8, color = "${overlay_shadow}" }
+
+[toast]
+radius = 12
+font_size = -3
+background = "${overlay_panel}"
+color = "${overlay_text}"
+border = { width = "1px" }
+shadow = { offset = [0, 4], blur = 8, color = "${overlay_shadow}" }

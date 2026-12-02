@@ -1,0 +1,40 @@
+# 海盐：紧凑的候选行，输入编码在窗内时用浅色栏区分。
+base = "default"
+
+[meta]
+name = "清风·海盐"
+version = "1.0"
+author = "清风输入法"
+order = 6
+
+[colors]
+candidate_panel = { light = "#ECF7F8FC", dark = "#1E343BFA" }
+candidate_outline = { light = "#2B536245", dark = "#9AC8CD44" }
+candidate_index = { light = "#44616B", dark = "#AAC7CD" }
+candidate_focus = { light = "#255F6A", dark = "#2B5E69" }
+candidate_focus_label = { light = "#DDF5F6", dark = "#CBEEF1" }
+candidate_pager_icon = { light = "#355862", dark = "#B7DCE0" }
+candidate_pager_divider = { light = "#2B536236", dark = "#A0CED13D" }
+pager_disabled = { light = "#8AA0A7", dark = "#749098" }
+seasalt_code = { light = "#D9ECEF", dark = "#28464D" }
+
+[window]
+padding = [3, 5]
+radius = 10
+
+[preedit_bar]
+padding = [3, 8]
+margin = { bottom = 4 }
+radius = 5
+background = "${seasalt_code}"
+color = "${candidate_index}"
+
+[candidate_list]
+gap = 14
+
+[item]
+padding = [3, 6]
+radius = 5
+
+[text]
+color = { light = "#21363D", dark = "#ECF4F5" }

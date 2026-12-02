@@ -1,0 +1,46 @@
+# 橘线：用字色标出当前候选，横排末端收拢翻页控件。
+base = "default"
+
+[meta]
+name = "清风·橘线"
+version = "1.0"
+author = "清风输入法"
+order = 8
+
+[colors]
+candidate_panel = { light = "#FFFEFC", dark = "#2B2A2D" }
+candidate_outline = { light = "#362A2038", dark = "#FFFFFF38" }
+candidate_index = { light = "#706B67", dark = "#B3AEAD" }
+candidate_focus_label = { light = "#AA420E", dark = "#FFAE78" }
+candidate_pager_icon = "${candidate_focus_label}"
+candidate_pager_divider = { light = "#552B151C", dark = "#FFE9D32B" }
+pager_disabled = { light = "#998C83", dark = "#8F8380" }
+
+[window]
+padding = [3, 7]
+radius = 8
+shadow = { offset = [0, 2], blur = 5, color = "${shadow}" }
+
+[candidate_list]
+gap = 10
+
+[item]
+padding = [3, 4]
+radius = 4
+
+[item.selected]
+background = "transparent"
+
+[index]
+font_size = -4
+margin = { right = 3 }
+
+[text]
+color = { light = "#292726", dark = "#F0EDEC" }
+
+[text.selected]
+color = "${candidate_focus_label}"
+
+[footer_bar]
+margin = { left = 4 }
+padding = [0, 3]

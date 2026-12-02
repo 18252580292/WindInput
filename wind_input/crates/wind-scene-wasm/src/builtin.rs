@@ -22,6 +22,14 @@ const THEMES: &[(&str, &str)] = &[
         include_str!("../../../../data/themes/default/theme.toml"),
     ),
     (
+        "ember",
+        include_str!("../../../../data/themes/ember/theme.toml"),
+    ),
+    (
+        "inknight",
+        include_str!("../../../../data/themes/inknight/theme.toml"),
+    ),
+    (
         "jade",
         include_str!("../../../../data/themes/jade/theme.toml"),
     ),
@@ -30,8 +38,16 @@ const THEMES: &[(&str, &str)] = &[
         include_str!("../../../../data/themes/msime/theme.toml"),
     ),
     (
+        "seasalt",
+        include_str!("../../../../data/themes/seasalt/theme.toml"),
+    ),
+    (
         "violet",
         include_str!("../../../../data/themes/violet/theme.toml"),
+    ),
+    (
+        "yuzu",
+        include_str!("../../../../data/themes/yuzu/theme.toml"),
     ),
 ];
 
