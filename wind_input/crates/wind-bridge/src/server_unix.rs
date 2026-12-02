@@ -128,12 +128,16 @@ mod tests {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
-    use wind_ipc::protocol::{CMD_KEY_EVENT, CMD_PASS_THROUGH, IpcHeader};
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use wind_ipc::protocol::{CMD_CARET_UPDATE, CMD_KEY_EVENT, CMD_PASS_THROUGH, IpcHeader};
 
     // 最小 handler：对 KEY_EVENT 回 PassThrough，便于断言一个合法响应帧
-    struct EchoHandler;
+    struct EchoHandler {
+        caret_height: AtomicI32,
+    }
     impl MessageHandler for EchoHandler {
         fn handle_key_event(&self, _d: &KeyEventData) -> KeyAction {
+            assert_eq!(self.caret_height.load(Ordering::Relaxed), 18);
             KeyAction::PassThrough
         }
         fn handle_focus_gained(&self, _data: &FocusData) -> Option<StatusUpdateData> {
@@ -160,7 +164,9 @@ mod tests {
             None
         }
         fn handle_composition_terminated(&self) {}
-        fn handle_caret_update(&self, _data: &CaretData) {}
+        fn handle_caret_update(&self, data: &CaretData) {
+            self.caret_height.store(data.height, Ordering::Relaxed);
+        }
         fn handle_focus_gained_caret(&self, _data: &CaretData) {}
         fn handle_caret_probe(&self, _data: &CaretData) {}
         fn handle_caret_pending(&self) {}
@@ -171,12 +177,14 @@ mod tests {
     }
 
     #[test]
-    fn uds_key_event_roundtrip() {
+    fn uds_async_caret_precedes_key_event_without_reply() {
         let dir = std::env::temp_dir().join(format!("wind_uds_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bridge.sock");
         let p2 = path.clone();
-        let handler: Arc<dyn MessageHandler> = Arc::new(EchoHandler);
+        let handler: Arc<dyn MessageHandler> = Arc::new(EchoHandler {
+            caret_height: AtomicI32::new(0),
+        });
         std::thread::spawn(move || run_uds_server(p2, handler));
         // 等 socket 就绪
         let mut stream = None;
@@ -188,6 +196,15 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let mut stream = stream.expect("connect bridge.sock");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+
+        let mut caret = [0; 12];
+        caret[8..12].copy_from_slice(&18i32.to_le_bytes());
+        let header = IpcHeader::new_async(CMD_CARET_UPDATE, caret.len() as u32).to_bytes();
+        stream.write_all(&header).unwrap();
+        stream.write_all(&caret).unwrap();
 
         // 发 KEY_EVENT 帧：header(8) + KeyPayload(18)
         let payload = [0u8; 18];

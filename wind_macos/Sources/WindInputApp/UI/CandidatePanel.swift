@@ -328,13 +328,14 @@ final class CandidatePanel: NSPanel {
               skin: CandidateSkin = CandidateSkin(), absolute: Bool = false, anim: Bool = false,
               above: CGPoint? = nil, placeBox: CGRect? = nil) {
         let inPlace = anim && isVisible && frame.size == image.size
-        content.frame = NSRect(origin: .zero, size: image.size)
+        if frame.size != image.size {
+            setContentSize(image.size)
+        }
         content.update(image: image, rects: rects)
         content.skin = skin
-        self.setContentSize(image.size)
 
         guard let screen = PanelGeometry.referenceScreen else {
-            self.orderFrontRegardless()
+            if !isVisible { orderFrontRegardless() }
             return
         }
         let size = image.size
@@ -365,7 +366,7 @@ final class CandidatePanel: NSPanel {
                 above: above, box: placeBox)
             self.setFrameOrigin(origin)
         }
-        self.orderFrontRegardless()
+        if !isVisible { orderFrontRegardless() }
         decorBelow = skin.splitDecorBelow
         syncDecor(size: size, below: decorBelow)
         // 系统原生窗口阴影按内容 alpha 形状计算且会缓存；内容/尺寸变化后必须 invalidate，

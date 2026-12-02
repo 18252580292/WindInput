@@ -5,6 +5,8 @@ import Carbon.HIToolbox // IsSecureEventInputEnabled (密码框/安全输入检�
 import ApplicationServices // AXUIElement (前台窗口标题, 命令直通车 title())
 import os
 
+let inputTiming = OSSignposter(subsystem: "to.feng.inputmethod.WindInput", category: "input-timing")
+
 // InputController — IMKit 为每个文本框/会话实例化一个本类对象。
 //
 // handle(_:client:) 把 NSEvent 译成 KeyEvent 帧同步发给服务、读响应，交 BridgeResponseRouter 路由成
@@ -581,6 +583,8 @@ public class InputController: IMKInputController {
             return handleKeyUp(event, client: sender)
         }
         guard event.type == .keyDown else { return false }
+        let keyTrace = inputTiming.beginInterval("Key down", id: inputTiming.makeSignpostID())
+        defer { inputTiming.endInterval("Key down", keyTrace) }
         // 任意真实按键出现 → 取消当前修饰键 tap 判定 (Shift+X 不算 tap)。
         pendingModSawOther = true
         ctrlRaw.noteOther()
@@ -647,12 +651,10 @@ public class InputController: IMKInputController {
     /// 上屏侧 (经引擎写进文档的文本) 由 `BridgeResponseRouter.insertCommitted` 记, 两侧成对。
     @discardableResult
     private func passThroughToHost(_ event: NSEvent) -> Bool {
-        router.digitTracker.noteKeyPassthrough(
-            vk: KeyHandler.toWindowsVK(event.keyCode),
-            modifiers: KeyHandler.toModifiers(event.modifierFlags))
-        router.seqTracker.noteKeyPassthrough(
-            vk: KeyHandler.toWindowsVK(event.keyCode),
-            modifiers: KeyHandler.toModifiers(event.modifierFlags))
+        let vk = KeyHandler.toWindowsVK(event.keyCode)
+        let modifiers = KeyHandler.toModifiers(event.modifierFlags)
+        router.digitTracker.noteKeyPassthrough(vk: vk, modifiers: modifiers)
+        router.seqTracker.noteKeyPassthrough(vk: vk, modifiers: modifiers)
         return false
     }
 
@@ -660,8 +662,13 @@ public class InputController: IMKInputController {
     /// 抽出供 handle 的「首发 + 重连重试」两条路径共用。
     private func sendAndApply(_ frame: Data, on bridge: BridgeClient, sender: Any?,
                               hostShortcut: Bool = false) throws -> Bool {
-        try bridge.send(frame)
-        let resp = try bridge.readFrame()
+        let resp: Frame
+        do {
+            let ipcTrace = inputTiming.beginInterval("Key IPC", id: inputTiming.makeSignpostID())
+            defer { inputTiming.endInterval("Key IPC", ipcTrace) }
+            try bridge.send(frame)
+            resp = try bridge.readFrame()
+        }
         let consumed = applyResponse(resp, sender: sender, hostShortcut: hostShortcut)
         // composition 启动/更新后上报当前 caret 屏幕位置, 让候选框/Toast/光标跟随有正确锚点。
         // 仅在 marked text 非空时发。
@@ -677,17 +684,17 @@ public class InputController: IMKInputController {
     /// 不抛错, 失败仅 log.
     internal func sendCaretUpdateIfAvailable(client: IMKTextInput?) {
         guard let client = client, let bridge = bridge, bridge.isConnected else { return }
+        let caretTrace = inputTiming.beginInterval("Caret query", id: inputTiming.makeSignpostID())
+        defer { inputTiming.endInterval("Caret query", caretTrace) }
 
-        // 优先取真实光标所在行 rect（markedRange 组字中 / selectedRange 非组字）。
+        // 按本端组字状态优先查询对应的范围，两个范围都是跨进程调用。
         var rect = NSRect.zero
-        let markedRange = client.markedRange()
-        let loc: Int
-        if markedRange.location != NSNotFound {
-            loc = markedRange.location
-        } else {
-            let sel = client.selectedRange()
-            loc = sel.location != NSNotFound ? sel.location : 0
+        let composing = !composition.isEmpty
+        var loc = (composing ? client.markedRange() : client.selectedRange()).location
+        if loc == NSNotFound {
+            loc = (composing ? client.selectedRange() : client.markedRange()).location
         }
+        if loc == NSNotFound { loc = 0 }
         _ = client.attributes(forCharacterIndex: loc, lineHeightRectangle: &rect)
 
         // 备用 1: 部分 app 仅支持 index=0 查询（如某些 NSTextField 实现）。
@@ -707,12 +714,12 @@ public class InputController: IMKInputController {
         guard screenHeight > 0 else { return }
 
         let (x, y, h) = CaretCoords.caretRectToWire(rect, screenHeight: screenHeight)
-        let frame = BinaryCodec.encodeCaretUpdateFrame(x: x, y: y, height: h)
+        // 光标帧和后续按键共用一条连接，服务端按帧顺序处理。
+        let frame = BinaryCodec.encodeCaretUpdateFrame(x: x, y: y, height: h, async: true)
         do {
             try bridge.send(frame)
-            _ = try bridge.readFrame()   // 服务端一律返 ack，必须读掉避免堆积
         } catch {
-            NSLog("WindInput[caretUpdate] send/read error: \(error)")
+            NSLog("WindInput[caretUpdate] send error: \(error)")
         }
     }
 

@@ -803,9 +803,8 @@ pub(crate) fn dispatch_command(
                     composition_rect: comp_rect,
                 });
             }
-            // macOS IMKit sendCaretUpdateIfAvailable 同步 send+readFrame（注释「服务端一律返
-            // ack」）；每键组字/模式切换都发，不回 ack → readFrame 永久阻塞 → 每键卡死、无法输入。
-            // Windows TSF fire-and-forget（is_async）不读，回了污染管道 → 仅 !is_async 回 ack。
+            // macOS IMKit 与 Windows TSF 的异步光标帧都不读响应。
+            // 旧同步客户端仍需 ACK；给异步帧回 ACK 会污染下一条请求的响应。
             if is_async { None } else { Some(encode_ack()) }
         }
 

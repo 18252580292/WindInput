@@ -33,6 +33,7 @@
 #   run               重启 service (launchctl kickstart, 不重编)
 #   logs              跟踪 service + IME 日志
 #   status            诊断: service pid / socket / 签名 / 进程
+#   repair-input-sources  刷新系统输入源缓存并重新注册已安装的清风
 #   data              把当前已装的 data/ 快照到 build_mac/data
 #   sign-setup        命令行建自签证书 "WindInput Dev" (子命令: create|check|grant|remove)
 #   pkg               = 8 (release .pkg); 透传 --build 等参数
@@ -1123,6 +1124,37 @@ resolve_data() {
     exit 1
 }
 
+# 沙盒宿主有自己的输入源缓存。新注册的输入法必须能在宿主收到变更通知后重新查到。
+refresh_input_source_caches() {
+    local root dir cache
+    root="$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)" || return 1
+    root="${root%/}"
+    [[ "$root" == /* && -d "$root" && -O "$root" && ! -L "$root" ]] || return 1
+
+    local failed=0
+    for dir in "$root" "$root"/*; do
+        [[ -d "$dir" && -O "$dir" && ! -L "$dir" ]] || continue
+        for cache in "$dir"/com.apple.IntlDataCache.le{,.kbdx}; do
+            [[ -f "$cache" && -O "$cache" && ! -L "$cache" ]] || continue
+            /bin/rm -f -- "$cache" || failed=1
+        done
+    done
+    return "$failed"
+}
+
+register_input_source() {
+    local executable="$1"
+    [[ $EUID -ne 0 && -x "$executable" ]] || { err "请以当前用户运行，并确认清风输入法已安装。"; return 1; }
+    local cache_status=0 register_status=0
+    refresh_input_source_caches || {
+        cache_status=1
+        warn "部分系统输入源缓存未刷新。"
+    }
+    "$executable" --register-input-source || register_status=$?
+    (( register_status == 0 )) || return "$register_status"
+    return "$cache_status"
+}
+
 # ───────────── app_install (装 .app 到 ~/Library/Input Methods/) ─────────────
 # 用户域安装 (不需 sudo). 装完后系统设置 → 键盘 → 文本输入 → 编辑 → + → 简体中文 → 选 WindInput[开发版]。
 #
@@ -1362,8 +1394,8 @@ PY
         # 前台跑, 注册完即退出。**别改回常驻**: 同 bundle 有进程在跑时 imklaunchagent 不再拉起
         # 控制器, 而它不建 IMKServer → NO Endpoint, 控制器一退出就再也打不了字 (GH#186)。
         info "$APP_EXEC --register-input-source"
-        "$APP_EXEC" --register-input-source > /tmp/wind_register.log 2>&1 \
-            || warn "注册失败 (退出码 $?), 见 /tmp/wind_register.log"
+        register_input_source "$APP_EXEC" > /tmp/wind_register.log 2>&1 \
+            || warn "输入源注册或缓存刷新失败 (退出码 $?), 见 /tmp/wind_register.log"
         head -2 /tmp/wind_register.log 2>/dev/null | sed 's/^/    /'
     fi
 
@@ -2223,7 +2255,7 @@ show_menu() {
     printf "\033[33m  数据 / 实测:\033[0m\n"
     echo   "    gd=gen-data  r=repl(本机)"
     printf "\033[33m  macOS 便利命令:\033[0m\n"
-    echo   "    run  logs  status  data  sign-setup  pkg"
+    echo   "    run  logs  status  data  sign-setup  repair-input-sources  pkg"
     echo   "    q=退出"
     printf "\033[36m============================================\033[0m\n"
 }
@@ -2266,6 +2298,7 @@ dispatch() {
         run)       apply_variant release; do_run ;;
         logs|log)  apply_variant release; do_logs ;;
         status|st) apply_variant release; do_status ;;
+        repair-input-sources) register_input_source "$HOME/Library/Input Methods/WindInput.app/Contents/MacOS/WindInput" ;;
         data)      apply_variant release; do_data ;;
         *) return 127 ;;
     esac

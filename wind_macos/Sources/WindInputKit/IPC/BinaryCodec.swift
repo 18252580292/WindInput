@@ -58,7 +58,8 @@ public enum BinaryCodec {
     /// 调用方必须先转换好再传入).
     public static func encodeCaretUpdateFrame(x: Int32, y: Int32, height: Int32,
                                               compositionStartX: Int32? = nil,
-                                              compositionStartY: Int32? = nil) -> Data {
+                                              compositionStartY: Int32? = nil,
+                                              async: Bool = false) -> Data {
         let withExt = (compositionStartX != nil && compositionStartY != nil)
         let payloadLen = withExt ? 20 : 12
         var payload = Data(count: payloadLen)
@@ -70,7 +71,7 @@ public enum BinaryCodec {
             payload.writeUInt32LE(UInt32(bitPattern: compositionStartY!), at: 16)
         }
 
-        var out = encodeHeader(cmd: UpstreamCmd.caretUpdate, payloadLen: UInt32(payloadLen))
+        var out = encodeHeader(cmd: UpstreamCmd.caretUpdate, payloadLen: UInt32(payloadLen), async: async)
         out.append(payload)
         return out
     }

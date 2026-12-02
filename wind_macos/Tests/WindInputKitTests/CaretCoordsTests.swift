@@ -83,4 +83,13 @@ final class CaretCoordsTests: XCTestCase {
         XCTAssertEqual(Int32(bitPattern: payload.readUInt32LE(at: 0)), -50)
         XCTAssertEqual(Int32(bitPattern: payload.readUInt32LE(at: 4)), -100)
     }
+
+    // 异步光标帧不应让服务端在按键响应前插入一个 ack。
+    func testEncodeCaretUpdateFrameAsyncSetsNoReplyFlag() throws {
+        let frame = BinaryCodec.encodeCaretUpdateFrame(x: 100, y: 200, height: 18, async: true)
+        let header = try BinaryCodec.decodeHeader(frame)
+        XCTAssertEqual(header.cmd, UpstreamCmd.caretUpdate)
+        XCTAssertEqual(header.length, 12)
+        XCTAssertTrue(header.isAsync)
+    }
 }

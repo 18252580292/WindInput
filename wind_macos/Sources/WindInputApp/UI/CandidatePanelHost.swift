@@ -586,6 +586,8 @@ public final class CandidatePanelHost {
             }
             return
         }
+        let frameTrace = inputTiming.beginInterval("Candidate bitmap", id: inputTiming.makeSignpostID())
+        defer { inputTiming.endInterval("Candidate bitmap", frameTrace) }
         let scale = max(1, CGFloat(p.scale))
         if reader == nil { lock.lock(); openSHMIfNeeded(); lock.unlock() }
         guard let r = reader else {
@@ -611,6 +613,8 @@ public final class CandidatePanelHost {
         let skin = latestSkin.scaled(by: scale)
         lock.unlock()
         DispatchQueue.main.async { [weak self] in
+            let presentTrace = inputTiming.beginInterval("Present candidate", id: inputTiming.makeSignpostID())
+            defer { inputTiming.endInterval("Present candidate", presentTrace) }
             // 软件阴影已渲染在 image 中时禁用系统窗口阴影，避免在画布边缘产生黑边；
             // 皮肤的阴影由图自带 (设计 §3.1)，同样关掉系统阴影。
             self?.panel.hasShadow = !useSoftwareShadow && !skin.isActive
