@@ -1469,6 +1469,12 @@ impl CandidateWindow {
     /// 返回 None 表示应隐藏候选窗（无候选 / 无 preedit / 无模式标记）。
     #[cfg(ext_presenter)]
     pub fn render_frame(&mut self) -> Option<RenderedFrame> {
+        self.render_frame_reusing(&mut Vec::new())
+    }
+
+    /// 推帧循环在写完共享内存后归还像素缓冲，供下一帧清零后复用。
+    #[cfg(ext_presenter)]
+    pub(crate) fn render_frame_reusing(&mut self, pixels: &mut Vec<u8>) -> Option<RenderedFrame> {
         if self.candidates.is_empty() && self.preedit.is_empty() && self.mode_label.is_empty() {
             return None;
         }
@@ -1480,7 +1486,15 @@ impl CandidateWindow {
             Some(f) if f != (0, 0) => f,
             _ => (self.x, self.y),
         };
-        let new_scale = crate::dpi::scale_for_point(dpi_x, dpi_y);
+        self.render_frame_at_scale(pixels, crate::dpi::scale_for_point(dpi_x, dpi_y))
+    }
+
+    #[cfg(ext_presenter)]
+    fn render_frame_at_scale(
+        &mut self,
+        pixels: &mut Vec<u8>,
+        new_scale: f32,
+    ) -> Option<RenderedFrame> {
         if (new_scale - self.scale).abs() > 0.01 {
             self.scale = new_scale;
             self.text_renderer
@@ -1494,6 +1508,13 @@ impl CandidateWindow {
         let (ml, mt, mr, mb) = frame.margins;
         let (content_w, content_h) = (frame.content_w, frame.content_h);
         let (width, height) = frame.size();
+        // 外部宿主的光标、定位和屏幕边界都用逻辑点。
+        let scale = self.scale.max(1.0);
+        let logical = |px: f32| (px / scale).round() as i32;
+        let content_w_l = logical(content_w as f32);
+        let content_h_l = logical(content_h as f32);
+        let ml_l = logical(ml as f32);
+        let mt_l = logical(mt as f32);
 
         // ── 定位：fixed_pos（用户固定位置）> place_window（跟随光标）──
         //
@@ -1509,33 +1530,30 @@ impl CandidateWindow {
                 // 本路径坐标是逻辑点，尺寸与扩边是设备像素：先换成逻辑点再交给 place_fixed。
                 // 扩边来自皮肤装饰（macOS 不画软阴影）；place_fixed 返回窗口左上，加回扩边
                 // 才是内容左上，与下面跟随光标分支的 (px, py) 同义（出口处再统一减扩边）。
-                let s = self.scale.max(1.0);
-                let lg = |v: u32| (v as f32 / s).round() as i32;
                 let (wx, wy) = Self::place_fixed(
                     f,
                     self.x,
                     self.y,
-                    lg(width) as u32,
-                    lg(height) as u32,
-                    (lg(ml), lg(mt), lg(mr), lg(mb)),
+                    logical(width as f32) as u32,
+                    logical(height as f32) as u32,
+                    (ml_l, mt_l, logical(mr as f32), logical(mb as f32)),
                 );
-                let (cx, cy) = (wx + lg(ml), wy + lg(mt));
+                let (cx, cy) = (wx + ml_l, wy + mt_l);
                 (cx, cy, true, (cx, cy), (0, 0, 0, 0))
             }
             None => {
                 // place_window 约定 caret_y 为光标【底端】（下方锚点=底端+gap），但 macOS .app 的
                 // caretRectToWire 发的是光标行【顶端】(top-left)，故这里把行高补上传光标底端 =
                 // self.y + self.caret_height，候选窗才落在光标行下方、不遮挡输入。
-                let offset = self.position_offset_px();
-                let anchor = self
-                    .scene
-                    .skin_place_anchor(1.0 / self.scale.max(1.0), self.scale);
+                let (dx, dy) = self.position_offset_px();
+                let offset = (logical(dx as f32), logical(dy as f32));
+                let anchor = self.scene.skin_place_anchor(1.0 / scale, self.scale);
                 let (px0, py0, above) = Self::place_window(
                     self.x,
                     self.y + self.caret_height,
                     self.caret_height,
-                    content_w,
-                    content_h,
+                    content_w_l as u32,
+                    content_h_l as u32,
                     self.placed_above,
                     offset,
                     &anchor,
@@ -1543,7 +1561,7 @@ impl CandidateWindow {
                 self.placed_above = above;
                 let (px, py) = match self.last_content_pos {
                     Some((lx, ly)) if self.visible => {
-                        let thr = (4.0 * self.scale).round().max(1.0) as i32;
+                        let thr = 4;
                         if (px0 - lx).abs() < thr && (py0 - ly).abs() < thr {
                             (lx, ly)
                         } else {
@@ -1554,12 +1572,11 @@ impl CandidateWindow {
                 };
                 self.last_content_pos = Some((px, py));
                 // 上方点交给宿主（它才知道下方放不放得下）。微移抑制按下方点的取舍同样平移。
-                let s = self.scale.max(1.0);
                 let (ax, ay) = Self::place_above(
                     self.x,
                     self.y + self.caret_height,
                     self.caret_height,
-                    (content_h as f32 / s).round() as u32,
+                    content_h_l as u32,
                     offset,
                     &anchor,
                 );
@@ -1575,7 +1592,9 @@ impl CandidateWindow {
 
         // 绘制到独立 BGRA 缓冲（透明清屏 → 内容；本路径不画软影）。穿透装饰先拆出来（§17.2）：
         // Linux 按主层算输入区再合回去，macOS 另走子 panel。
-        let mut buf = vec![0u8; (width * height * 4) as usize];
+        let mut buf = std::mem::take(pixels);
+        buf.clear();
+        buf.resize((width * height * 4) as usize, 0);
         let pass = self
             .scene
             .paint(&frame, &mut buf, &self.text_renderer, true);
@@ -1583,32 +1602,22 @@ impl CandidateWindow {
         let shadow = frame.shadow;
 
         self.mark_visible();
-        // 单位换算：ml/mt/blur 是设备像素，screen_x/y 是 .app 的逻辑点，补偿前必须 /scale，
-        // 否则 Retina 下候选窗偏左上盖住 caret。
-        let scale = self.scale.max(1.0);
-        let ml_l = (ml as f32 / scale).round() as i32;
-        let mt_l = (mt as f32 / scale).round() as i32;
         // 软阴影上边距是完整 3σ 高斯尾，内容紧贴 caret 时上方约一个 blur 高的浓阴影会盖住 caret，
         // 故内容再下移约 blur 高度。上翻不下移（固定位置分支本就不贴 caret）。
         let clear_l = if self.placed_above {
             0
         } else {
-            (shadow.as_ref().map(|s| s.blur).unwrap_or(0.0) / scale).round() as i32
+            logical(shadow.as_ref().map(|s| s.blur).unwrap_or(0.0))
         };
         let content_top = py + clear_l;
-        self.content_rect = Some((
-            px,
-            content_top,
-            px + ((width - ml - mr) as f32 / scale).round() as i32,
-            content_top + ((height - mt - mb) as f32 / scale).round() as i32,
-        ));
+        self.content_rect = Some((px, content_top, px + content_w_l, content_top + content_h_l));
         let content_offset = (ml_l, mt_l - clear_l);
         let (cl, ct, cr, cb) = clamp;
         let place_box = (
             content_offset.0 - cl,
             content_offset.1 - ct,
-            ((width - ml - mr) as f32 / scale).round() as i32 + cl + cr,
-            ((height - mt - mb) as f32 / scale).round() as i32 + ct + cb,
+            content_w_l + cl + cr,
+            content_h_l + ct + cb,
         );
         Some(RenderedFrame {
             // 图像含四向 margin(device)，其屏幕左上(逻辑点) = 内容锚点 − 左/上 margin/scale

@@ -33,8 +33,8 @@ pub struct Toast {
     layers: Vec<ViewLayer>,
     shadow: Option<crate::view::SoftShadow>,
     radius: Option<f32>,
-    /// 主题配的边框（色, 宽 dp）。None=未配，回退按提示等级取色的内置默认。
-    border: Option<([u8; 4], Option<f32>)>,
+    border_color: Option<[u8; 4]>,
+    border_width: Option<f32>,
     theme: Option<wind_theme::Resolved>,
     /// 基准字号（逻辑像素）：跟随主题 behavior.font_size（+ toast 节点偏移）。
     base_logical: f32,
@@ -59,7 +59,8 @@ impl Toast {
             layers: Vec::new(),
             shadow: None,
             radius: None,
-            border: None,
+            border_color: None,
+            border_width: None,
             theme: None,
             base_logical: Self::DEFAULT_FONT_PX,
         })
@@ -94,24 +95,22 @@ impl Toast {
                 s,
             );
             self.radius = node.border_radius.map(|d| d.resolve(s, 0.0));
-            // 底色/文字色/边框改由节点覆盖 palette 兜底（节点色已在 resolve 阶段
-            // 合成 toast_bg / toast_text 默认）。边框此前是 accent + 2px 字面量，
-            // 主题写什么都没用，现在未配才回退到那套按等级取色的默认。
+            // 节点的底色与文字色已在求值时合入调色板的兜底色。
             if let Some(c) = node.bg_color {
                 self.bg = c;
             }
             if let Some(c) = node.text_color {
                 self.fg = c;
             }
-            self.border = node
-                .border_color
-                .map(|c| (c, node.border_width.map(|d| d.resolve(s, 0.0))));
+            self.border_color = node.border_color;
+            self.border_width = node.border_width.map(|width| width.resolve(s, 0.0));
         } else {
             self.bg_image = None;
             self.bg_gradient = None;
             self.layers = Vec::new();
             self.shadow = None;
-            self.border = None;
+            self.border_color = None;
+            self.border_width = None;
             self.radius = None;
         }
     }
@@ -182,15 +181,12 @@ impl Toast {
     ) -> (Vec<u8>, u32, u32, u32, u32, u32, u32, bool) {
         self.ensure_scale();
         let s = self.scale;
-        // 深色圆角底 + 居中文本；类型用边框色区分（稳健、跨主题可见）。
         let label = View::leaf(text, self.fg).text_align(Align::Center);
-        // 边框取色三级：显式 color > 主题 toast.border > 按提示等级取色（+2dp 宽）。
-        // 显式色排在主题之前——它是这一条提示的语义，不是外观偏好。
-        let (border_color, border_width) = match (accent_override, self.border) {
-            (Some(c), b) => (c, b.and_then(|(_, w)| w).unwrap_or(2.0 * s).max(1.0)),
-            (None, Some((c, w))) => (c, w.unwrap_or(2.0 * s).max(1.0)),
-            (None, None) => (accent(kind), (2.0 * s).max(1.0)),
-        };
+        // 主题可独立指定边框宽度，颜色仍由这条提示的强调色、主题或等级决定。
+        let border_color = accent_override
+            .or(self.border_color)
+            .unwrap_or_else(|| accent(kind));
+        let border_width = self.border_width.unwrap_or(2.0 * s).max(1.0);
         let mut card = View::container(Layout::Row)
             .cross(Align::Center)
             .bg(self.bg)

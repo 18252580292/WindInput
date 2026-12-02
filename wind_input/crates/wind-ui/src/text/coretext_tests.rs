@@ -1,5 +1,29 @@
 use super::*;
 
+/// 候选节点指定字体后，同字族字号的绘制与测量不能反复重建级联。
+#[test]
+fn styled_font_reuses_family_and_size_until_font_settings_change() {
+    let mut renderer = TextRenderer::new("Menlo", 16.0).unwrap();
+    let first = renderer.font_styled(16.0, 0, Some(FALLBACK_FAMILY));
+    let same = renderer.font_styled(16.2, 500, Some(FALLBACK_FAMILY));
+    assert_eq!(first.as_concrete_TypeRef(), same.as_concrete_TypeRef());
+
+    let other_size = renderer.font_styled(18.0, 0, Some(FALLBACK_FAMILY));
+    let other_family = renderer.font_styled(16.0, 0, Some("Menlo"));
+    assert_ne!(
+        first.as_concrete_TypeRef(),
+        other_size.as_concrete_TypeRef()
+    );
+    assert_ne!(
+        first.as_concrete_TypeRef(),
+        other_family.as_concrete_TypeRef()
+    );
+    assert_eq!(renderer.fonts.borrow()[FALLBACK_FAMILY].len(), 2);
+
+    renderer.set_font_family(FALLBACK_FAMILY);
+    assert!(renderer.fonts.borrow().is_empty());
+}
+
 #[test]
 fn measure_nonempty_positive_and_scales() {
     let r = TextRenderer::new("PingFang SC", 16.0).unwrap();

@@ -49,6 +49,7 @@ fn spawn_screenshot_work(tag: &'static str, work: impl FnOnce() + Send + 'static
 
 pub struct Forwarder {
     win: CandidateWindow,
+    candidate_pixels: Vec<u8>,
     /// 设置端预览的待画队列：命令通道空着时才画一张（见 [`run_loop`]）。
     previews: crate::candidate_window::PreviewQueue,
     shm: Option<PosixSharedMemory>,
@@ -328,6 +329,7 @@ impl Forwarder {
         let panels = Panels::new(ev_tx.clone());
         Self {
             win,
+            candidate_pixels: Vec::new(),
             previews: Default::default(),
             shm: None,
             sink,
@@ -931,7 +933,9 @@ impl Forwarder {
             return;
         }
         let mut frame = None;
-        self.win.repaint_anim_frame(|w| frame = w.render_frame());
+        let pixels = &mut self.candidate_pixels;
+        self.win
+            .repaint_anim_frame(|w| frame = w.render_frame_reusing(pixels));
         self.push_frame_out(frame, true);
         // 推完再起算：相邻两帧的推送间隔不小于上限（渲染耗时不吃掉间隔）。
         self.win
@@ -1034,8 +1038,19 @@ impl Forwarder {
     /// 内容更新（`UpdateCandidates`）与纯外观变更（换主题/字号…）共用此路径——后者若不
     /// 走这里重推一帧，显示中的候选窗就会停在旧样子。
     fn push_current_frame(&mut self) {
-        let f = self.win.render_frame();
-        self.push_frame_out(f, false);
+        let start = tracing::enabled!(target: "wind_candidate_timing", tracing::Level::DEBUG)
+            .then(std::time::Instant::now);
+        let frame = self.win.render_frame_reusing(&mut self.candidate_pixels);
+        if let (Some(start), Some(frame)) = (start, &frame) {
+            tracing::debug!(
+                target: "wind_candidate_timing",
+                render_us = start.elapsed().as_micros() as u64,
+                width = frame.width,
+                height = frame.height,
+                "candidate bitmap rasterized"
+            );
+        }
+        self.push_frame_out(frame, false);
     }
 
     /// 推一帧渲染结果；`None` = 该隐藏。`anim` = 皮肤换帧：帧带 `FLAG_ANIM_FRAME`，不重推 tooltip、
@@ -1080,15 +1095,17 @@ impl Forwarder {
                 let main_hash = pixel_hash(&buf);
                 #[cfg(target_os = "macos")]
                 if anim && self.visible && self.main_hash == Some(main_hash) {
+                    self.candidate_pixels = buf;
                     self.push_decor_layer(pass_layer, (sx, sy, w, h), scale, anim);
                     return;
                 }
                 // 先写 SHM 像素并取 seq；shm 建失败则整帧放弃——
                 // 不能只推命中矩形/tooltip 而无底帧，否则 .app 拿到无像素的命中区（不一致）。
-                let seq = match self.ensure_shm() {
-                    Some(shm) => shm.write_frame(sx, sy, w, h, &buf),
-                    None => return,
-                };
+                let seq = self
+                    .ensure_shm()
+                    .map(|shm| shm.write_frame(sx, sy, w, h, &buf));
+                self.candidate_pixels = buf;
+                let Some(seq) = seq else { return };
                 #[cfg(target_os = "macos")]
                 {
                     self.main_hash = Some(main_hash);
@@ -1161,6 +1178,7 @@ impl Forwarder {
         // 无论 SHM 建没建起来都得落 visible=false：否则外观类命令会对着一个已经隐藏的
         // 候选窗重推帧，把它又推回屏幕上。
         self.visible = false;
+        self.candidate_pixels = Vec::new();
         // 候选窗自己的收起簿记：皮肤动画停、`hide` 事件、下次显示重新落位（同 Windows `hide`）。
         self.win.hide();
         #[cfg(target_os = "macos")]
@@ -1294,9 +1312,29 @@ pub fn forwarder_thread(
     sink: Arc<dyn HostRenderSink>,
     suffix: String,
 ) {
+    #[cfg(target_os = "macos")]
+    crate::text::coretext::prewarm_fallback_families();
     let mut fwd = Forwarder::new(ev_tx, sink, suffix);
     tracing::info!("macOS host-render forwarder started");
     run_loop(&mut fwd, &rx);
+}
+
+/// 只合并相邻的候选更新；首条其它命令留给下一轮，维持事件顺序。
+fn coalesce_candidate_updates(
+    mut cmd: UiCommand,
+    rx: &Receiver<UiCommand>,
+) -> (UiCommand, Option<UiCommand>) {
+    if matches!(cmd, UiCommand::UpdateCandidates { .. }) {
+        // 限制单轮读取数，让持续来帧时计时器与呈现也有机会推进。
+        for _ in 0..63 {
+            match rx.try_recv() {
+                Ok(next @ UiCommand::UpdateCandidates { .. }) => cmd = next,
+                Ok(next) => return (cmd, Some(next)),
+                Err(_) => break,
+            }
+        }
+    }
+    (cmd, None)
 }
 
 /// forwarder 主循环，收到 `Shutdown` 或发送端全部断开即返回。
@@ -1306,24 +1344,30 @@ pub fn forwarder_thread(
 /// （皮肤换帧；Linux 另有工具栏 / 软键盘的计时），醒来 `tick`。
 fn run_loop(fwd: &mut Forwarder, rx: &Receiver<UiCommand>) {
     use crate::view::Recv;
+    let mut pending = None;
     loop {
         fwd.tick();
-        match fwd.next_queued_cmd(rx) {
-            Some(Some(UiCommand::Shutdown)) => break,
-            Some(Some(cmd)) => {
-                fwd.handle(cmd);
-                continue;
-            }
+        let cmd = match pending.take().map(Some).or_else(|| fwd.next_queued_cmd(rx)) {
+            Some(Some(cmd)) => cmd,
             Some(None) => continue,
-            None => {}
+            None => match crate::view::recv_evicting_idle_until(rx, fwd.next_deadline()) {
+                Recv::Cmd(cmd) => cmd,
+                Recv::Disconnected => break,
+                Recv::Timeout => continue,
+            },
+        };
+        if matches!(cmd, UiCommand::Shutdown) {
+            break;
         }
-        match crate::view::recv_evicting_idle_until(rx, fwd.next_deadline()) {
-            Recv::Cmd(UiCommand::Shutdown) | Recv::Disconnected => break,
-            Recv::Cmd(cmd) => fwd.handle(cmd),
-            Recv::Timeout => {}
-        }
+        let (cmd, next) = coalesce_candidate_updates(cmd, rx);
+        pending = next;
+        fwd.handle(cmd);
     }
 }
+
+#[cfg(test)]
+#[path = "manager_macos_queue_tests.rs"]
+mod queue_tests;
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -1398,6 +1442,25 @@ mod tests {
             v.iter()
                 .any(|x| cmd_of(x) == wind_ipc::protocol::CMD_CANDIDATE_RECTS)
         );
+    }
+
+    /// 同尺寸候选帧复用缓冲，圆角透明像素不能残留上一帧的数据。
+    #[test]
+    fn candidate_frame_reuses_and_clears_pixels() {
+        let cap = Arc::new(Mutex::new(Vec::new()));
+        let (mut f, _ev) = mk(cap, "_reusedpixels");
+        show_two_fixed(&mut f, true, 100, 200);
+        assert!(!f.candidate_pixels.is_empty());
+        let clean = f.candidate_pixels.clone();
+        let ptr = f.candidate_pixels.as_ptr();
+
+        f.candidate_pixels.fill(0xAB);
+        f.push_current_frame();
+
+        assert_eq!(f.candidate_pixels.as_ptr(), ptr);
+        assert_eq!(f.candidate_pixels, clean);
+        f.hide_frame();
+        assert_eq!(f.candidate_pixels.capacity(), 0);
     }
 
     /// 造一条最小的 UpdateCandidates，供需要「先显示一帧」的用例复用。

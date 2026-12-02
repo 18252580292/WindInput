@@ -4,13 +4,15 @@
 //! 颜色 `[u8;4]` 是 `[R, G, B, A]`（与 palette/View 叶子色一致）；`buf` 是预乘 BGRA、
 //! 已含背景、原地叠加绘制（CGBitmapContext 声明 BGRA 内存序，CoreGraphics 自行落位）。
 //!
-//! 管线：CTFont（按取整 px 缓存，可级联拆字字根字体）
+//! 管线：CTFont（按字族与取整 px 缓存，可级联拆字字根字体）
 //!      → 测量：CFAttributedString + CTLine::get_typographic_bounds
 //!      → 绘制：CGBitmapContext 直接绑定调用方 BGRA 缓冲区（不拷贝），翻转 CTM 后 CTLine::draw。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use core_foundation::array::CFArray;
 use core_foundation::attributed_string::CFMutableAttributedString;
@@ -71,15 +73,34 @@ const CASCADE_FALLBACK: &[&str] = &[
 /// （不触发下载），没装的直接跳过。
 /// 只用于内置常量链——用户配置的字体名可能是 PostScript 名，不在家族名表里，不能这样筛。
 fn installed_among(cands: &[&'static str]) -> Vec<&'static str> {
-    let names: Vec<String> = font_collection::get_family_names()
-        .iter()
-        .map(|n| n.to_string().to_lowercase())
-        .collect();
+    static INSTALLED: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    let mut cached = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
+    // 字号和浮层之间共享同一份家族名；间隔刷新，让后来启用的系统回退字体可被发现。
+    if cached
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(60))
+    {
+        let names = font_collection::get_family_names()
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+        *cached = Some((Instant::now(), names));
+    }
+    let (_, names) = cached.as_ref().unwrap();
     cands
         .iter()
         .copied()
-        .filter(|c| names.iter().any(|n| *n == c.to_lowercase()))
+        .filter(|c| names.iter().any(|n| n.eq_ignore_ascii_case(c)))
         .collect()
+}
+
+/// 在独立线程预取系统回退字体名，供各浮层的首个字号复用。
+pub(crate) fn prewarm_fallback_families() {
+    let _ = std::thread::Builder::new()
+        .name("windinput-font-warmup".into())
+        .spawn(|| {
+            installed_among(CASCADE_FALLBACK);
+        });
 }
 
 /// 文本渲染器（CoreText）。
@@ -96,8 +117,8 @@ pub struct TextRenderer {
     /// 按脚本的字体指派（`FontPlan::declared`）在 macOS 上尚未实现：它要按 `font_runs` 分段
     /// 设字体属性，而本后端是整行单字体（`make_line`）。
     plan: FontPlan,
-    /// CTFont 缓存：按取整 px keyed，避免每次测量/绘制重建。
-    fonts: RefCell<HashMap<u32, CTFont>>,
+    /// 字族与整像素字号共用缓存，测量和绘制使用同一个级联 CTFont。
+    fonts: RefCell<HashMap<String, HashMap<u32, CTFont>>>,
 }
 
 impl TextRenderer {
@@ -269,36 +290,37 @@ impl TextRenderer {
         }
     }
 
-    /// 取得（或创建）给定字号的 CTFont（按取整 px 缓存，含拆字级联）。
     fn font_for(&self, size: f32) -> CTFont {
+        let family = self.plan.base_family().unwrap_or(&self.family);
+        self.font_for_family(size, family)
+    }
+
+    fn font_for_family(&self, size: f32, family: &str) -> CTFont {
         let key = size.max(1.0).round() as u32;
-        if let Some(f) = self.fonts.borrow().get(&key) {
-            return f.clone();
+        if let Some(font) = self
+            .fonts
+            .borrow()
+            .get(family)
+            .and_then(|sizes| sizes.get(&key))
+        {
+            return font.clone();
         }
+
         let pt = key as f64;
-        // 方案默认链的链首优先于全局字族——与 dwrite 侧 `create_layout` 的三层合成同序。
-        let base_family = self.plan.base_family().unwrap_or(&self.family);
-        let base = Self::resolve_base(base_family, pt);
-        let font = self.apply_cascade(base, pt);
-        self.fonts.borrow_mut().insert(key, font.clone());
+        let font = self.apply_cascade(Self::resolve_base(family, pt), pt);
+        self.fonts
+            .borrow_mut()
+            .entry(family.to_owned())
+            .or_default()
+            .insert(key, font.clone());
         font
     }
 
-    /// 带字体族覆盖的 CTFont 解析（styled 路径）。family=None 时走缓存的基准族；
-    /// family=Some 时按覆盖族即时构建（不入缓存，覆盖族通常少量出现）。
-    ///
-    /// 方案声明 `[candidate] font_family` 时「少量出现」不再成立，每个候选叶子每次测量与绘制
-    /// 都走这条不缓存的路；macOS 上真用起来时应加按 (族, 字号) 的缓存。
-    ///
-    /// weight 当前不合成粗体（涉及 symbolic traits，留待后续）。
+    /// 节点可覆盖字族；本后端的字重暂不参与字体解析。
     fn font_styled(&self, size: f32, _weight: i32, family: Option<&str>) -> CTFont {
         match family {
+            Some(family) => self.font_for_family(size, family),
             None => self.font_for(size),
-            Some(fam) => {
-                let pt = size.max(1.0).round() as f64;
-                let base = Self::resolve_base(fam, pt);
-                self.apply_cascade(base, pt)
-            }
         }
     }
 

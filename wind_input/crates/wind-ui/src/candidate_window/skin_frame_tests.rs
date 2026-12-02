@@ -445,33 +445,57 @@ fn content_offset_maps_window_back_to_fixed_point() {
 #[cfg(ext_presenter)]
 #[test]
 fn follow_caret_frame_carries_above_point_and_content_box() {
-    use wind_theme::skin::{Anchor, CaretPoint};
+    use wind_theme::schema::Dim;
+    use wind_theme::skin::{Anchor, CaretPoint, Clamp};
     let mut w = fixture_window("above-point");
-    {
-        let mut theme = w.theme_source.clone();
-        let v = theme.skin.as_mut().unwrap().horizontal.as_mut().unwrap();
-        // 对齐点在窗体左下再上移 4：窗体下沿比光标顶端 − 2 低 4。关掉避让，免得它把偏差推平。
-        v.placement.caret_above = CaretPoint {
-            anchor: Anchor::parse("frame.bottom_left").unwrap(),
-            offset: [0.0, -4.0],
-        };
-        v.placement.avoid_caret = None;
-        w.set_theme(theme);
+    let mut theme = w.theme_source.clone();
+    theme.views.window_offset_x = Some(Dim::Dp(5.0));
+    theme.views.window_offset_y = Some(Dim::Dp(7.0));
+    let v = theme.skin.as_mut().unwrap().horizontal.as_mut().unwrap();
+    v.placement.caret_above = CaretPoint {
+        anchor: Anchor::parse("frame.bottom_left").unwrap(),
+        offset: [0.0, -4.0],
+    };
+    v.placement.avoid_caret = None;
+
+    for clamp in [Clamp::Frame, Clamp::All] {
+        theme
+            .skin
+            .as_mut()
+            .unwrap()
+            .horizontal
+            .as_mut()
+            .unwrap()
+            .placement
+            .clamp = clamp;
+        for scale in [1.0, 2.0] {
+            w.set_theme(theme.clone());
+            w.update("", 0, "中", vec![cand("中")], 0, -1, 1, 1);
+            w.set_position(100, 180, 20, true);
+            let f = w
+                .render_frame_at_scale(&mut Vec::new(), scale)
+                .expect("有内容应出帧");
+            let logical = |pixel: i32| (pixel as f32 / scale).round() as i32;
+            let [fx, fy, fw, fh] = f.skin.frame;
+            assert_eq!(fy + fh, f.height as i32, "装饰只向上外扩");
+            let (ox, oy) = f.content_offset;
+            assert!(oy > 0, "装饰伸出窗体上方");
+            assert_eq!((ox, oy), (logical(fx), logical(fy)));
+            let expected_box = match clamp {
+                Clamp::Frame => (ox, oy, logical(fw), logical(fh)),
+                Clamp::All => (ox, 0, logical(fw), logical(fh) + oy),
+            };
+            assert_eq!(f.place_box, expected_box);
+            assert_eq!((f.screen_x + ox, f.screen_y + oy), (105, 209));
+            assert_eq!(f.above_pos.0 + ox, 105);
+            assert_eq!(f.above_pos.1 + oy + logical(fh), 175);
+
+            // 移动 5 个逻辑点应重新定位，Retina 不放大微移阈值。
+            w.set_position(105, 180, 20, true);
+            let moved = w.render_frame_at_scale(&mut Vec::new(), scale).unwrap();
+            assert_eq!(moved.screen_x + moved.content_offset.0, 110);
+        }
     }
-    w.update("", 0, "中", vec![cand("中")], 0, -1, 1, 1);
-    w.set_position(100, 180, 20, true);
-    let f = w.render_frame().expect("有内容应出帧");
-    let (ox, oy) = f.content_offset;
-    assert!(oy > 0, "装饰伸出窗体上方");
-    let (bx, by, bw, bh) = f.place_box;
-    assert_eq!((bx, by), (ox, oy), "clamp 缺省只按窗体：框 = 内容框");
-    assert_eq!(bh, f.height as i32 - oy, "装饰只向上外扩");
-    assert!(bw > 0);
-    // 下方：内容框上沿 = 光标底端 200 + 2。
-    assert_eq!(f.screen_y + oy, 202);
-    // 上方：对齐点 = 光标顶端 180 − 2，窗体下沿再低 4。
-    assert_eq!(f.above_pos.1 + by + bh, 182);
-    assert_eq!(f.above_pos.0, f.screen_x, "上下对齐点横向都在窗体左缘");
 }
 
 fn cand(text: &str) -> wind_ui_types::CandidateItem {

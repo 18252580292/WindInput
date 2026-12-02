@@ -660,7 +660,11 @@ impl Tooltip {
             .color_runs(self.runs.clone())
             .bg(self.bg)
             .pad(Edges::xy(8.0 * s, 4.0 * s))
-            .text_align(Align::Center);
+            .text_align(if text.contains('\n') {
+                Align::Start
+            } else {
+                Align::Center
+            });
         if let Some((bc, bw)) = self.border {
             tip = tip.border(bc, bw);
         }
